@@ -400,4 +400,7 @@ function enableMergeButton(button) {
   if (blocker) blocker.remove();
 }
 
+chrome.runtime.onMessage.addListener((request, sender, respond) => {
+  if (request.type === 'guard-status') respond({message: 'MR Guard is running on this tab.'});
+});
 init();
