@@ -114,3 +114,112 @@ document.addEventListener('DOMContentLoaded', () => {
     );
   });
 });
+
+function instancePattern(value) {
+  const host = value.trim();
+  if (!/^(?:https?:\/\/)?[^\s/?#@*\\]+\/?$/i.test(host)) {
+    throw new Error('Enter a single host without credentials, paths or wildcards.');
+  }
+  const url = new URL(host.includes('://') ? host : 'https://' + host);
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(url.hostname)) {
+    throw new Error('Use HTTPS except on localhost.');
+  }
+  if (url.hostname.includes('*')) throw new Error('Wildcards are not allowed.');
+  if (url.origin === 'https://gitlab.com') throw new Error('GitLab.com is already included.');
+  return url.origin + '/*';
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  const form = document.getElementById('instances');
+  const input = document.getElementById('instance-input');
+  const list = document.getElementById('instance-list');
+  const status = document.getElementById('instance-status');
+  const { permissions, scripting } = chrome;
+  const row = document.getElementById('instance-row');
+  const tabStatus = document.getElementById('guard-tab-status');
+  let currentPattern = '';
+
+  async function render() {
+    const scripts = await scripting.getRegisteredContentScripts();
+    const { origins = [] } = await permissions.getAll();
+    const hosts = new Set(origins.filter(pattern =>
+      /^https?:\/\/[^*/]+\/\*$/.test(pattern) && pattern !== 'https://gitlab.com/*'
+    ));
+    const registered = scripts.filter(script => script.id.startsWith('mr-guard-'));
+    registered.forEach(script => hosts.add(script.matches[0]));
+    const included = currentPattern === 'https://gitlab.com/*' ||
+      (origins.includes(currentPattern) && registered.some(s => s.matches.includes(currentPattern)));
+    row.style.display = included ? 'none' : '';
+    input.required = !included;
+    if (!included && currentPattern && !input.value) input.value = currentPattern.slice(0, -2);
+    list.replaceChildren();
+    for (const pattern of hosts) {
+      const script = registered.find(item => item.matches[0] === pattern);
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = pattern.slice(0, -2);
+      if (!script || !origins.includes(pattern)) tag.append(' (inactive, add again)');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove ' + tag.textContent);
+      remove.onclick = () => change(async () => {
+        const access = { origins: [pattern] };
+        if (await permissions.contains(access) && !await permissions.remove(access)) {
+          throw new Error('Could not revoke site access.');
+        }
+        if (script) await scripting.unregisterContentScripts({ ids: [script.id] });
+        tabStatus.textContent = '';
+      });
+      tag.append(remove);
+      list.append(tag);
+    }
+  }
+
+  async function change(action) {
+    for (const control of form.elements) control.disabled = true;
+    try {
+      status.textContent = await action() || 'Reload open GitLab tabs to apply changes.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      await render().catch(error => { status.textContent = error.message; });
+      for (const control of form.elements) control.disabled = false;
+    }
+  }
+
+  form.onsubmit = event => {
+    event.preventDefault();
+    return change(async () => {
+      const pattern = instancePattern(input.value);
+      if (!await permissions.request({ origins: [pattern] })) throw new Error('Site access denied.');
+      tabStatus.textContent = await enableSite(pattern);
+      input.value = '';
+      return 'Site access granted.';
+    });
+  };
+
+  async function initHosts() {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab?.url || !/^https?:/.test(tab.url)) return;
+    const { origin, protocol, hostname } = new URL(tab.url);
+    if (protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(hostname)) return;
+    currentPattern = origin + '/*';
+    const { origins = [] } = await permissions.getAll();
+    if (currentPattern === 'https://gitlab.com/*' || origins.includes(currentPattern)) {
+      tabStatus.textContent = await enableSite(currentPattern, true);
+    }
+  }
+
+  initHosts().catch(error => { status.textContent = error.message; })
+    .then(render).catch(error => {
+      row.style.display = '';
+      status.textContent = error.message;
+    });
+});
+
+async function enableSite(pattern, activeOnly = false) {
+  const reply = await chrome.runtime.sendMessage({ type: 'guard-enable', pattern, activeOnly });
+  if (reply.error) throw Error(reply.error);
+  return reply.message;
+}

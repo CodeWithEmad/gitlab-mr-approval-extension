@@ -50,6 +50,10 @@
       margin-bottom: 6px;
     }
 
+    #instances { display: grid; gap: 5px; min-width: 0; }
+    #instance-list { display: flex; flex-wrap: wrap; gap: 5px; overflow-wrap: anywhere; }
+    #instance-status { color: #cbd5e1; font-size: 0.75rem; }
+
     /* Number input */
     .number-row {
       display: flex;
@@ -178,6 +182,17 @@
   </header>
 
   <main>
+    <form id="instances">
+      <label class="section-label" for="instance-input">Additional GitLab hosts</label>
+      <div class="tag-box" id="instance-row" style="display:none">
+        <input class="tag-input" id="instance-input" placeholder="gitlab.example.com" required />
+        <button class="btn-save" style="width:auto" type="submit">Add</button>
+      </div>
+      <div id="instance-list"></div>
+      <div id="guard-tab-status" role="status"></div>
+      <div id="instance-status" role="status">GitLab.com is included.</div>
+    </form>
+
     <!-- Required Approvals -->
     <div>
       <div class="section-label">Required Approvals</div>
